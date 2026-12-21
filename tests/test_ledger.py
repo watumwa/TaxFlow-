@@ -63,7 +63,7 @@ class ApiTests(unittest.TestCase):
                 client=TestClient(app);self.assertEqual(client.get('/').status_code,200)
                 self.assertEqual(client.get('/api/items').json(),[])
                 self.assertEqual(client.post('/api/transactions',json=dict(kind='capital',day=DAY,request_id='one',lines=[dict(price=100)])).status_code,201)
-                for kind in ('tax','profit','balance','stock'):
+                for kind in ('tax','profit','balance','stock','trial','ledger','cashflow'):
                     for fmt,magic in [('xlsx',b'PK'),('pdf',b'%PDF')]:
                         result=client.get('/api/export',params=dict(start=DAY,end=DAY,kind=kind,format=fmt))
                         self.assertEqual(result.status_code,200);self.assertTrue(result.content.startswith(magic))

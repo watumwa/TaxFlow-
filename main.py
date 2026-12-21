@@ -11,7 +11,7 @@ from openpyxl import Workbook
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib import colors
-from ledger import connect, get_items, add_item, post, reports
+from ledger import connect, get_items, add_item, post, reports, operations, save_party, close_period, returnable, create_quote, update_delivery, shift_action, save_reconciliation
 
 BASE=Path(__file__).parent
 app=FastAPI(title='TaxFlow')
@@ -38,6 +38,30 @@ def transaction(data:dict): return handle(lambda db:{'id':post(db,data)})
 @app.get('/api/reports')
 def report(start:str,end:str): return handle(lambda db:reports(db,start,end))
 
+@app.get('/api/operations')
+def business_operations(): return handle(operations)
+
+@app.post('/api/parties',status_code=201)
+def parties(data:dict): return handle(lambda db:{'id':save_party(db,data)})
+
+@app.get('/api/documents/{doc}/returnable')
+def return_lines(doc:int): return handle(lambda db:returnable(db,doc))
+
+@app.post('/api/quotes',status_code=201)
+def quotes(data:dict): return handle(lambda db:{'id':create_quote(db,data)})
+
+@app.post('/api/deliveries')
+def deliveries(data:dict): return handle(lambda db:{'success':update_delivery(db,data)})
+
+@app.post('/api/periods')
+def periods(data:dict): return handle(lambda db:{'through_day':close_period(db,data)})
+
+@app.post('/api/shifts')
+def shifts(data:dict): return handle(lambda db:{'id':shift_action(db,data)})
+
+@app.post('/api/reconciliations')
+def reconcile(data:dict): return handle(lambda db:{'id':save_reconciliation(db,data)})
+
 @app.get('/api/documents')
 def documents():
     return handle(lambda db:[dict(r) for r in db.execute('SELECT d.*,SUM(l.gross)/100.0 AS gross FROM documents d JOIN lines l ON l.doc=d.id GROUP BY d.id ORDER BY d.id DESC LIMIT 200')])
@@ -51,6 +75,12 @@ def report_rows(r,kind):
         return [['Account','UGX'],['Assets','']]+list(map(list,r['assets'].items()))+[['Total assets',r['total_assets']],['Liabilities','']]+list(map(list,r['liabilities'].items()))+[['Equity','']]+list(map(list,r['equity'].items()))+[['Total liabilities and equity',r['total_liabilities_equity']],['Balanced','Yes' if r['balanced'] else 'No']]
     if kind=='stock':
         return [['Metric','UGX'],['Stock value as of end date',r['stock']],['Wastage during period',r['wastage']]]
+    if kind=='trial':
+        return [['Account','Type','Opening net','Period debit','Period credit','Closing debit','Closing credit']]+[[x[k] for k in ('account','category','opening','debit','credit','closing_debit','closing_credit')] for x in r['trial_balance']]
+    if kind=='ledger':
+        return [['Date','Document','Type','Account','Party','Debit','Credit']]+[[x[k] for k in ('day','doc','kind','account','party','debit','credit')] for x in r['general_ledger']]
+    if kind=='cashflow':
+        return [['Cash flow','UGX']]+list(map(list,r['cash_flow'].items()))+[['Movement by transaction type','']]+list(map(list,r['cash_movements'].items()))
     raise HTTPException(400,'Unknown report')
 
 @app.get('/api/export')
