@@ -1,70 +1,9 @@
-from contextlib import closing
-from datetime import datetime
-from zoneinfo import ZoneInfo
-from pathlib import Path
+"""Shared report exports for Django API."""
 from io import BytesIO
-import sqlite3
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib import colors
-from ledger import connect, get_items, add_item, post, reports, operations, save_party, close_period, returnable, create_quote, update_delivery, shift_action, save_reconciliation
-
-BASE=Path(__file__).parent
-app=FastAPI(title='TaxFlow')
-app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
-
-@app.get('/')
-def home(): return FileResponse(BASE/'static'/'index.html')
-
-def handle(fn):
-    try:
-        with closing(connect()) as db: return fn(db)
-    except (ValueError, TypeError, KeyError, sqlite3.IntegrityError) as e:
-        raise HTTPException(400,str(e)) from e
-
-@app.get('/api/items')
-def items(): return handle(get_items)
-
-@app.post('/api/items',status_code=201)
-def create_item(data:dict): return handle(lambda db:{'id':add_item(db,data)})
-
-@app.post('/api/transactions',status_code=201)
-def transaction(data:dict): return handle(lambda db:{'id':post(db,data)})
-
-@app.get('/api/reports')
-def report(start:str,end:str): return handle(lambda db:reports(db,start,end))
-
-@app.get('/api/operations')
-def business_operations(): return handle(operations)
-
-@app.post('/api/parties',status_code=201)
-def parties(data:dict): return handle(lambda db:{'id':save_party(db,data)})
-
-@app.get('/api/documents/{doc}/returnable')
-def return_lines(doc:int): return handle(lambda db:returnable(db,doc))
-
-@app.post('/api/quotes',status_code=201)
-def quotes(data:dict): return handle(lambda db:{'id':create_quote(db,data)})
-
-@app.post('/api/deliveries')
-def deliveries(data:dict): return handle(lambda db:{'success':update_delivery(db,data)})
-
-@app.post('/api/periods')
-def periods(data:dict): return handle(lambda db:{'through_day':close_period(db,data)})
-
-@app.post('/api/shifts')
-def shifts(data:dict): return handle(lambda db:{'id':shift_action(db,data)})
-
-@app.post('/api/reconciliations')
-def reconcile(data:dict): return handle(lambda db:{'id':save_reconciliation(db,data)})
-
-@app.get('/api/documents')
-def documents():
-    return handle(lambda db:[dict(r) for r in db.execute('SELECT d.*,SUM(l.gross)/100.0 AS gross FROM documents d JOIN lines l ON l.doc=d.id GROUP BY d.id ORDER BY d.id DESC LIMIT 200')])
 
 def report_rows(r,kind):
     if kind=='tax':
@@ -81,11 +20,10 @@ def report_rows(r,kind):
         return [['Date','Document','Type','Account','Party','Debit','Credit']]+[[x[k] for k in ('day','doc','kind','account','party','debit','credit')] for x in r['general_ledger']]
     if kind=='cashflow':
         return [['Cash flow','UGX']]+list(map(list,r['cash_flow'].items()))+[['Movement by transaction type','']]+list(map(list,r['cash_movements'].items()))
-    raise HTTPException(400,'Unknown report')
+    raise ValueError('Unknown report')
 
-@app.get('/api/export')
-def export(start:str,end:str,kind:str,format:str):
-    r=report(start,end); rows=report_rows(r,kind); output=BytesIO()
+def export_report(r,start:str,end:str,kind:str,format:str):
+    rows=report_rows(r,kind); output=BytesIO()
     if format=='xlsx':
         wb=Workbook(); ws=wb.active; ws.title=kind.title(); ws.append([f'TaxFlow — {kind.title()}']); ws.append([start,end]); 
         for row in rows: ws.append(row)
@@ -104,5 +42,5 @@ def export(start:str,end:str,kind:str,format:str):
         cells=[[Paragraph(escape(f'{v:,.2f}' if isinstance(v,(int,float)) else str(v)),styles['BodyText']) for v in row] for row in padded]
         table=Table(cells,repeatRows=1); table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#E2E8F0')),('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,0),(-1,-1),.4,colors.HexColor('#CBD5E1'))]))
         SimpleDocTemplate(output,pagesize=landscape(A4) if width>4 else A4,leftMargin=28,rightMargin=28).build([Paragraph(f'TaxFlow — {kind.title()}',styles['Title']),Paragraph(f'{start} to {end}',styles['Normal']),Spacer(1,12),table]); mime='application/pdf'
-    else: raise HTTPException(400,'Unknown export format')
-    output.seek(0); return StreamingResponse(output,media_type=mime,headers={'Content-Disposition':f'attachment; filename="TaxFlow-{kind}-{end}.{format}"'})
+    else: raise ValueError('Unknown export format')
+    output.seek(0); return output,mime,f'TaxFlow-{kind}-{end}.{format}'

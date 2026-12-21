@@ -1,0 +1,10 @@
+.git
+.codex
+**/__pycache__
+**/*.pyc
+*.sqlite3*
+.env
+.venv
+frontend/node_modules
+frontend/dist
+collected_assets

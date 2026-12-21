@@ -5,3 +5,6 @@ __pycache__/
 .venv/
 
 .codex/
+frontend/node_modules/
+frontend/dist/
+collected_assets/

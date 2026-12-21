@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY,operator TEXT NOT NULL,
 '''
 
 def connect(path=None):
+    if path is None and os.environ.get('DATABASE_URL'):
+        from postgres_store import PostgresStore
+        db=PostgresStore(os.environ['DATABASE_URL']); db.executescript(SCHEMA); migrate(db);return db
     db=sqlite3.connect(path or os.environ.get('TAXFLOW_DB','taxflow.sqlite3'),timeout=20)
     db.row_factory=sqlite3.Row; db.execute('PRAGMA foreign_keys=ON'); db.executescript(SCHEMA); migrate(db); return db
 
@@ -80,20 +83,22 @@ def party_name(db,role,name):
     name=str(name).strip()
     if not name: return ''
     db.execute('INSERT OR IGNORE INTO parties(role,name) VALUES(?,?)',(role,name))
-    return db.execute('SELECT name FROM parties WHERE role=? AND name=?',(role,name)).fetchone()[0]
+    return db.execute('SELECT name FROM parties WHERE role=? AND lower(name)=lower(?)',(role,name)).fetchone()[0]
 
 def save_party(db,data):
     role=data.get('role'); name=str(data.get('name','')).strip()
     if role not in ('customer','supplier') or not name: raise ValueError('Name and party type are required')
     with db:
-        db.execute('INSERT INTO parties(role,name,tin,phone,email) VALUES(?,?,?,?,?) ON CONFLICT(role,name) DO UPDATE SET tin=excluded.tin,phone=excluded.phone,email=excluded.email',(role,name,str(data.get('tin','')),str(data.get('phone','')),str(data.get('email',''))))
-        return db.execute('SELECT id FROM parties WHERE role=? AND name=?',(role,name)).fetchone()[0]
+        db.execute('BEGIN IMMEDIATE')
+        canonical=party_name(db,role,name)
+        db.execute('UPDATE parties SET tin=?,phone=?,email=? WHERE role=? AND lower(name)=lower(?)',(str(data.get('tin','')),str(data.get('phone','')),str(data.get('email','')),role,canonical))
+        return db.execute('SELECT id FROM parties WHERE role=? AND lower(name)=lower(?)',(role,canonical)).fetchone()[0]
 
 def invoices(db,role,party=None,before=None):
     kinds=('sale',) if role=='customer' else ('purchase','expense')
     query="SELECT d.id,d.day,d.due_day,d.party,d.kind,SUM(l.gross) gross,COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.invoice=d.id),0) settled FROM documents d JOIN lines l ON l.doc=d.id WHERE d.payment='credit' AND d.kind IN ("+','.join('?' for _ in kinds)+')'
     args=list(kinds)
-    if party: query+=' AND d.party=? COLLATE NOCASE';args.append(party)
+    if party: query+=' AND lower(d.party)=lower(?)';args.append(party)
     if before: query+=' AND d.id<?';args.append(before)
     return [dict(r,outstanding=r['gross']-r['settled']) for r in db.execute(query+' GROUP BY d.id ORDER BY d.day,d.id',args)]
 
@@ -217,7 +222,7 @@ def post(db,data):
                     entries=[('Output VAT',gross),(account,-gross)]
                 else:
                     target='Receivables' if kind=='customer_payment' else 'Payables'; sign=1 if target=='Receivables' else -1
-                    balance=db.execute('SELECT COALESCE(SUM(j.debit-j.credit),0) FROM journal j JOIN documents d ON d.id=j.doc WHERE j.account=? AND d.party=? COLLATE NOCASE',(target,party)).fetchone()[0]*sign
+                    balance=db.execute('SELECT COALESCE(SUM(j.debit-j.credit),0) FROM journal j JOIN documents d ON d.id=j.doc WHERE j.account=? AND lower(d.party)=lower(?)',(target,party)).fetchone()[0]*sign
                     if gross>balance: raise ValueError('Payment exceeds party outstanding balance')
                     allocate(db,doc,party,'customer' if target=='Receivables' else 'supplier',gross,int(data['invoice']) if data.get('invoice') else None)
                     entries=[(account,gross*sign),(target,-gross*sign)]

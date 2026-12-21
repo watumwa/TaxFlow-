@@ -53,22 +53,4 @@ class LedgerTests(unittest.TestCase):
         self.buy(2);self.tx('wastage',[dict(item=self.item,qty=1)])
         r=reports(self.db,DAY,DAY);self.assertEqual(r['wastage'],30000);self.assertEqual(r['stock'],30000);self.assertTrue(r['balanced'])
 
-class ApiTests(unittest.TestCase):
-    def test_routes_and_exports(self):
-        from fastapi.testclient import TestClient
-        from main import app
-        with tempfile.TemporaryDirectory() as d:
-            old=os.environ.get('TAXFLOW_DB');os.environ['TAXFLOW_DB']=os.path.join(d,'test.sqlite3')
-            try:
-                client=TestClient(app);self.assertEqual(client.get('/').status_code,200)
-                self.assertEqual(client.get('/api/items').json(),[])
-                self.assertEqual(client.post('/api/transactions',json=dict(kind='capital',day=DAY,request_id='one',lines=[dict(price=100)])).status_code,201)
-                for kind in ('tax','profit','balance','stock','trial','ledger','cashflow'):
-                    for fmt,magic in [('xlsx',b'PK'),('pdf',b'%PDF')]:
-                        result=client.get('/api/export',params=dict(start=DAY,end=DAY,kind=kind,format=fmt))
-                        self.assertEqual(result.status_code,200);self.assertTrue(result.content.startswith(magic))
-            finally:
-                if old is None: os.environ.pop('TAXFLOW_DB',None)
-                else: os.environ['TAXFLOW_DB']=old
-
 if __name__=='__main__':unittest.main()
