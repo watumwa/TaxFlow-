@@ -149,3 +149,21 @@ class RoleSecurityTests(TestCase):
             r = self.client.get("/api/session")
             self.assertEqual(r["Cache-Control"], "no-store")
             self.assertIn("frame-ancestors 'none'", r["Content-Security-Policy"])
+
+    def test_fiscal_reference_is_metadata_only(self):
+        self.login("cashier")
+        url=f"/api/documents/{self.sale}/fiscal-reference"
+        self.assertEqual(self.client.post(url,dict(fdn="TEST-REFERENCE",reason="Test only"),format="json").status_code,403)
+        self.login("owner")
+        before=self.client.get("/api/reports",self.range).json()
+        self.login("tax_officer")
+        r=self.client.post(url,dict(fdn="TEST-REFERENCE",reason="External sandbox document"),format="json")
+        self.assertEqual(r.status_code,200,r.content)
+        self.assertEqual(r.json()["status"],"manually_recorded")
+        self.assertEqual(self.client.post(url,dict(fdn="OTHER",reason="Overwrite"),format="json").status_code,400)
+        self.login("owner")
+        after=self.client.get("/api/reports",self.range).json()
+        for k in ("profit","stock","vat_balance","total_assets","total_liabilities_equity"):
+            self.assertEqual(before[k],after[k])
+        self.assertEqual(after["missing_fdn"],before["missing_fdn"]-1)
+        self.assertTrue(AuditEvent.objects.filter(action="fiscal.reference.recorded",actor=self.staff["tax_officer"]).exists())

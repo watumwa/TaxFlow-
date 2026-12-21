@@ -98,3 +98,22 @@ npm run build
 
 PostgreSQL integration cases are skipped unless TAXFLOW_TEST_POSTGRES_URL points to a **disposable** database with CREATE SCHEMA privileges. Tests create and drop isolated schemas and exercise the ledger scenarios and SQLite import. Never set that variable to a live business database. The GitHub Actions workflow uses a disposable PostgreSQL service.
 
+
+## Fictional staging workspace
+
+On an empty, isolated staging database, set `TAXFLOW_DEMO=1` and inject a private, strong `TAXFLOW_DEMO_PASSWORD` as a hosting secret. Run:
+
+```bash
+python manage.py migrate
+python manage.py seed_demo --confirm-empty
+```
+
+The command creates 18 fictional hardware catalog entries and month-to-date activity, eight named role accounts (`demo-administrator`, `demo-owner`, `demo-accountant`, `demo-cashier`, `demo-tax_officer`, `demo-storekeeper`, `demo-procurement`, `demo-auditor`) using the private staging password, and reconciles the financial statements. It refuses a nonempty ledger or colliding demo usernames. Never seed a live business database or share the staging password publicly. The application visibly labels demo mode. Remove the demo password environment variable after seeding; keep demo mode enabled for that environment. Use a new database and unique user passwords for the actual business.
+
+Run `python manage.py test tests.test_demo` to verify the specified 100-bag cement purchase/80-bag sale example (UGX 150,000 profit, UGX 36,000 VAT credit, UGX 1,150,000 balanced closing assets and equity).
+
+## EFRIS preparation
+
+The Tax Center allows an authorized tax officer, accountant, owner or administrator to attach an externally received fiscal document number to an existing transaction with a reason/source. This records metadata only and does not alter the original journal. It does not validate the reference, issue a fiscal receipt, generate a URA QR code or transmit a transaction. Existing recorded references cannot be silently overwritten. No fake FDNs are generated for the demo.
+
+For real system-to-system integration, obtain the approved taxpayer registration, technical integration documentation, test credentials/certificates and URA acceptance requirements. See the official [URA registration guide](https://ura.go.ug/en/how-to-register-for-efris/) and [EFRIS handbook](https://ura.go.ug/en/efris-handbook/). Do not enter live tax data or claim fiscalization until sandbox and live acceptance are completed.

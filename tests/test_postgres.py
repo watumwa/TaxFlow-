@@ -61,3 +61,24 @@ class PostgreSQLImportTests(unittest.TestCase):
                         self.assertEqual(new,3)
         finally:
             with psycopg.connect(URL,autocommit=True) as admin:admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+@unittest.skipUnless(URL,"Set TAXFLOW_TEST_POSTGRES_URL to verify complete demo month")
+class PostgreSQLMonthAcceptanceTests(unittest.TestCase):
+    def test_full_month(self):
+        from contextlib import closing
+        from taxflow_core.demo import exact_month
+        schema="taxflow_test_"+uuid.uuid4().hex
+        with psycopg.connect(URL,autocommit=True) as admin:
+            admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        try:
+            with closing(PostgresStore(make_conninfo(URL,options="-c search_path="+schema))) as db:
+                db.executescript(SCHEMA)
+                migrate(db)
+                r=exact_month(db)
+                self.assertEqual(r["profit"],150000)
+                self.assertEqual(r["vat_balance"],-36000)
+                self.assertEqual(r["total_assets"],1150000)
+                self.assertTrue(r["balanced"])
+        finally:
+            with psycopg.connect(URL,autocommit=True) as admin:
+                admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))

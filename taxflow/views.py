@@ -12,7 +12,7 @@ from django.views.decorators.http import require_http_methods
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError, PermissionDenied, NotFound
-from ledger import connect, get_items, add_item, post, reports, operations, save_party, close_period, returnable, create_quote, update_delivery, shift_action, save_reconciliation
+from ledger import record_fiscal_reference, connect, get_items, add_item, post, reports, operations, save_party, close_period, returnable, create_quote, update_delivery, shift_action, save_reconciliation
 from report_exports import export_report
 from psycopg import IntegrityError as PostgresIntegrityError
 from .access import ROLE_LABELS, ROLE_PERMISSIONS, permissions, require, role_of, assigned_role, set_role, session_data, readable_kinds
@@ -162,6 +162,14 @@ def documents(request):
         for r in rows:r.pop("request_id",None)
         return rows
     return Response(run(read,snapshot=True))
+
+@api_view(["POST"])
+def fiscal_reference(request,doc):
+    guard(request,"fiscal.write")
+    data=payload(request)
+    value=run(lambda db:record_fiscal_reference(db,doc,data.get("fdn"),data.get("reason")))
+    posted(request,"fiscal.reference.recorded",f"TF-{doc}",value)
+    return Response({"fdn":value["new"],"status":"manually_recorded"})
 
 @api_view(["GET"])
 def return_lines(request,doc):

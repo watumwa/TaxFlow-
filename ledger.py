@@ -332,7 +332,8 @@ def accounting_details(db,start,end):
     ledger=[dict(r,debit=amount(r['debit']),credit=amount(r['credit'])) for r in db.execute('SELECT j.account,j.debit,j.credit,d.id AS doc,d.day,d.kind,d.party,d.reference FROM journal j JOIN documents d ON d.id=j.doc WHERE d.day BETWEEN ? AND ? ORDER BY d.id,j.id',(start,end))]
     trial=[]
     for a in ACCOUNTS:
-        opening,dr,cr=db.execute("SELECT COALESCE(SUM(CASE WHEN d.day<? THEN j.debit-j.credit ELSE 0 END),0),COALESCE(SUM(CASE WHEN d.day>=? THEN j.debit ELSE 0 END),0),COALESCE(SUM(CASE WHEN d.day>=? THEN j.credit ELSE 0 END),0) FROM journal j JOIN documents d ON d.id=j.doc WHERE d.day<=? AND j.account=?",(start,start,start,end,a)).fetchone()
+        row=db.execute("SELECT COALESCE(SUM(CASE WHEN d.day<? THEN j.debit-j.credit ELSE 0 END),0) AS opening,COALESCE(SUM(CASE WHEN d.day>=? THEN j.debit ELSE 0 END),0) AS dr,COALESCE(SUM(CASE WHEN d.day>=? THEN j.credit ELSE 0 END),0) AS cr FROM journal j JOIN documents d ON d.id=j.doc WHERE d.day<=? AND j.account=?",(start,start,start,end,a)).fetchone()
+        opening,dr,cr=(row["opening"],row["dr"],row["cr"])
         closing=opening+dr-cr
         trial.append(dict(account=a,category=ACCOUNTS[a],opening=amount(opening),debit=amount(dr),credit=amount(cr),closing_debit=amount(max(closing,0)),closing_credit=amount(max(-closing,0))))
     cash=('Cash','Mobile Money','Bank')
@@ -413,3 +414,21 @@ def validate_list_prices(db, rows):
         expected=decimal(item['price'])*(decimal(item['factor']) if row.get('pack') else 1)
         if decimal(row.get('price',0))!=expected or decimal(row.get('discount',0))!=0:
             raise ValueError('Your role may only use catalog prices without discounts')
+
+
+def record_fiscal_reference(db,doc,fdn,reason):
+    """Record a reference received externally, not proof of URA validation."""
+    if not isinstance(fdn,str) or not fdn.strip() or len(fdn.strip())>100:
+        raise ValueError("Enter the external fiscal document number (maximum 100 characters)")
+    if not isinstance(reason,str) or not reason.strip() or len(reason.strip())>500:
+        raise ValueError("Enter a reason/source for recording the reference")
+    fdn=fdn.strip()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT kind,fdn FROM documents WHERE id=?",(doc,)).fetchone()
+        if not row or row["kind"] not in ("sale","purchase","expense","sale_return","purchase_return"):
+            raise ValueError("Document is not eligible for fiscal reference recording")
+        old=row["fdn"]
+        if old and old!=fdn:raise ValueError("An existing fiscal reference cannot be overwritten automatically; contact your administrator")
+        db.execute("UPDATE documents SET fdn=? WHERE id=?",(fdn,doc))
+    return {"previous":old,"new":fdn,"reason":reason.strip()}

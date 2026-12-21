@@ -1,4 +1,5 @@
 """Explicit, deny-by-default single-role policy. Never trust client role identifiers."""
+import os
 from django.contrib.auth.models import Group
 from rest_framework.exceptions import PermissionDenied
 
@@ -13,13 +14,13 @@ ROLE_LABELS={
 }
 def txs(kinds): return {f"post.{k}" for k in kinds}
 READ_ALL={"dashboard.read","catalog.read","catalog.cost","sales.read","purchases.read","inventory.read","finance.read","tax.read","customer.read","supplier.read","quote.read","delivery.read","shift.read","reconcile.read","period.read","audit.read"}
-WRITE_ALL={"catalog.write","customer.write","supplier.write","quote.write","delivery.write","shift.write","reconcile.write","period.write","pricing.override"}|txs(KINDS)
+WRITE_ALL={"catalog.write","customer.write","supplier.write","quote.write","delivery.write","shift.write","reconcile.write","period.write","pricing.override","fiscal.write"}|txs(KINDS)
 ROLE_PERMISSIONS={
  "administrator":READ_ALL|WRITE_ALL|{"users.manage"},
  "owner":READ_ALL|WRITE_ALL,
- "accountant":READ_ALL-{"audit.read"}|{"customer.write","supplier.write","reconcile.write","period.write","pricing.override"}|txs(SALES|PURCHASES|FINANCE),
+ "accountant":READ_ALL-{"audit.read"}|{"customer.write","supplier.write","reconcile.write","period.write","pricing.override","fiscal.write"}|txs(SALES|PURCHASES|FINANCE),
  "cashier":{"catalog.read","sales.read","customer.read","customer.write","quote.read","quote.write","shift.read","shift.write"}|txs({"sale","customer_payment"}),
- "tax_officer":{"tax.read"}|txs({"vat_payment"}),
+ "tax_officer":{"tax.read","fiscal.write"}|txs({"vat_payment"}),
  "storekeeper":{"catalog.read","inventory.read","delivery.read","delivery.write"}|txs({"wastage"}),
  "procurement":{"catalog.read","catalog.cost","purchases.read","supplier.read","supplier.write"}|txs({"purchase","purchase_return"}),
  "auditor":READ_ALL,
@@ -46,4 +47,4 @@ def readable_kinds(perms):
     return (SALES if "sales.read" in perms else frozenset())|(PURCHASES if "purchases.read" in perms else frozenset())|(INVENTORY if "inventory.read" in perms else frozenset())
 def session_data(user):
     role=role_of(user)
-    return {"authenticated":bool(user.is_authenticated and user.is_active),"username":user.get_username() if user.is_authenticated else "","role":role or "","role_label":ROLE_LABELS.get(role,"Unassigned"),"permissions":sorted(permissions(user))}
+    return {"demo":os.environ.get("TAXFLOW_DEMO")=="1","authenticated":bool(user.is_authenticated and user.is_active),"username":user.get_username() if user.is_authenticated else "","role":role or "","role_label":ROLE_LABELS.get(role,"Unassigned"),"permissions":sorted(permissions(user))}

@@ -15,7 +15,7 @@ export interface Lock {id:number;through_day:string;reason:string;created:string
 export interface Reconciliation {id:number;day:string;account:string;statement:number;ledger:number;difference:number;notes:string}
 export interface Operations {parties:Party[];quotes:Quote[];deliveries:Delivery[];shifts:Shift[];locks:Lock[];reconciliations:Reconciliation[]}
 export interface ReturnLine {id:number;label:string;unit:string;quantity:string;remaining:string;gross:number}
-export interface Session {authenticated:boolean;username:string;role:string;role_label:string;permissions:string[]}
+export interface Session {demo?:boolean;authenticated:boolean;username:string;role:string;role_label:string;permissions:string[]}
 export interface ManagedUser {id:number;username:string;name:string;email:string;role:string;role_label:string;active:boolean;superuser:boolean;last_login:string|null}
 export interface UserDirectory {users:ManagedUser[];roles:{id:string;label:string}[]}
 export interface AuditEvent {id:number;created:string;actor:string;action:string;outcome:string;target:string;detail:Record<string,unknown>}
