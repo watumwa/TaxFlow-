@@ -14,6 +14,8 @@ class ApiTests(TestCase):
         self.patch=patch.dict("os.environ",{"TAXFLOW_DB":str(Path(self.directory.name)/"ledger.sqlite3")})
         self.patch.start()
         self.user=get_user_model().objects.create_user(username="tester",password="TestPassphrase-2026!")
+        from taxflow.access import set_role
+        set_role(self.user,"owner")
         self.client=APIClient()
     def tearDown(self):
         self.patch.stop();self.directory.cleanup()

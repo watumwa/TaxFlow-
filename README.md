@@ -5,11 +5,11 @@ Tax-first hardware ERP for stock, POS, VAT, and automatic double-entry financial
 ## Technology
 
 - Django 5.2 + Django REST Framework; Django session authentication and CSRF protection.
-- React 19 + TypeScript, Vite, Tailwind utilities, Lucide icons and the industrial-slate/emerald theme.
+- React 19 + TypeScript, Vite, Tailwind utilities, Lucide icons and the industrial navy/emerald theme.
 - PostgreSQL via DATABASE_URL for production-oriented storage; SQLite remains a local evaluation option for existing databases.
-- Existing integer-minor-unit accounting service retained as a parameterized SQL ledger rather than rewriting historical posting rules into new ORM models. The Django ORM runs authentication and sessions.
+- Existing integer-minor-unit accounting service retained as a parameterized SQL ledger rather than rewriting historical posting rules into new ORM models. The Django ORM runs authentication, sessions, throttling and security events.
 
-**Evaluation release:** login is enforced, but all authenticated accounts currently have the same business permissions. Do not expose to an untrusted network or enter live customer data until role-based permissions, login throttling, operational security, backups, tax validation and EFRIS integration are completed.
+**Pre-production release:** role-based permissions and login throttling are enforced on the server, not merely in the interface. A controlled staging deployment, backup/restore rehearsal, PostgreSQL integration verification and accountant-led tax acceptance are required before processing live business data.
 
 ## Local setup
 
@@ -25,6 +25,7 @@ npm run build
 cd ..
 export TAXFLOW_DEBUG=1
 python manage.py migrate
+python manage.py init_ledger
 python manage.py createsuperuser
 python manage.py runserver 127.0.0.1:8000
 ```
@@ -58,7 +59,32 @@ For production containers, set a strong unique DJANGO_SECRET_KEY, DJANGO_ALLOWED
 - P&L, Balance Sheet, Trial Balance, General Ledger, Cash Flow and Stock Valuation aggregate reports; PDF/Excel.
 - Drawings, transfers, statement balance comparison snapshots and irreversible period locks.
 
-The tax rules are the user's supplied evaluation design, not a claim of statutory compliance. Stock posting is chronological to preserve WAC. General non-stock reversals, full bank matching, configurable account chart, complete opening balance import, role-based access, and audit identity on each posting are not yet complete.
+The tax rules are the user's supplied evaluation design, not a claim of statutory compliance. Stock posting is chronological to preserve WAC. General non-stock reversals, full bank matching, configurable account chart and complete opening balance import are not yet complete. Historical transactions created before the security upgrade retain their original unknown actor; new API postings record the authenticated actor.
+
+## Roles and account administration
+
+Create the initial superuser with `python manage.py createsuperuser`, then use **Security Centre** in the application to create named users, assign roles, reset passwords and deactivate accounts. Existing non-superuser accounts must be assigned exactly one recognized role before they can sign in. The owner cannot administer user accounts unless assigned Administrator; only the initial superuser can appoint an Administrator. Roles take effect on subsequent API requests.
+
+| Role | Access |
+| --- | --- |
+| Administrator | All business operations, security audit, user management |
+| Business Owner | All business operations, financial reporting, security audit |
+| Accountant | Financial reporting, sales/purchases/settlement, reconciliation and period closure |
+| Cashier | Sales, customer collections, quotes, own shift; catalog prices only, no costs or financial reports |
+| Tax Officer | VAT ledger, tax exports and recorded VAT payments; no full financial statements |
+| Storekeeper | Quantities, write-offs with reason, dispatch tracking; no WAC or financial reports |
+| Procurement Officer | Supplier directory, catalog costs, purchases and purchase returns |
+| Internal Auditor | Read-only records, exports and audit events |
+
+Django CSRF protection, secure session cookies under HTTPS, 8-hour browser sessions, strong password validation and persistent account/source login throttling (5 attempts per account and 30 per server-observed source per 15 minutes). A shared reverse-proxy source may impose a shared limit; configure the platform and monitor legitimate traffic. Audit security events include sign-ins, denied actions, role changes, exports and postings. Transaction actor attribution is recorded in the ledger transaction; the separate application audit event is not a tamper-proof or atomic substitute for that ledger. No application API edits/deletes audit events.
+
+## Production staging checklist
+
+1. Provision PostgreSQL and configure secret environment values. Use a unique secret (generate with `python -c "import secrets; print(secrets.token_urlsafe(64))"`); never commit secrets or database URLs.
+2. Set `TAXFLOW_DEBUG=0`, `DATABASE_URL`, `DJANGO_ALLOWED_HOSTS` (domain plus 127.0.0.1 for container readiness), `DJANGO_CSRF_TRUSTED_ORIGINS` (exact HTTPS origin), and `TAXFLOW_HTTPS=1`. Set `TAXFLOW_TRUST_PROXY=1` only behind a trusted proxy that strips/replaces forwarded protocol headers. Production settings require PostgreSQL and default to HTTPS, HSTS and secure cookies.
+3. Build the Docker image, deploy behind HTTPS and configure health checks at `/health/live` and `/health/ready`. Startup runs Django migrations and initializes the ledger. Create the initial superuser from a private container shell.
+4. Set up automated encrypted database backups with retention and test a restore to an isolated database. Restrict database network access and credentials. Collect application/server logs and set up alerting.
+5. Run the PostgreSQL and UI acceptance suites, test role permissions, check keyboard and touch POS interactions on real devices, and have the owner/accountant reconcile the sample period. Validate EFRIS workflow separately before relying on tax filing.
 
 ## Verification
 

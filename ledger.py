@@ -48,19 +48,23 @@ CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY,operator TEXT NOT NULL,
 
 '''
 
-def connect(path=None):
+def connect(path=None, *, initialize=True):
     if path is None and os.environ.get('DATABASE_URL'):
         from postgres_store import PostgresStore
-        db=PostgresStore(os.environ['DATABASE_URL']); db.executescript(SCHEMA); migrate(db);return db
+        db=PostgresStore(os.environ['DATABASE_URL'])
+        if initialize: db.executescript(SCHEMA); migrate(db)
+        return db
     db=sqlite3.connect(path or os.environ.get('TAXFLOW_DB','taxflow.sqlite3'),timeout=20)
-    db.row_factory=sqlite3.Row; db.execute('PRAGMA foreign_keys=ON'); db.executescript(SCHEMA); migrate(db); return db
+    db.row_factory=sqlite3.Row; db.execute('PRAGMA foreign_keys=ON')
+    if initialize: db.executescript(SCHEMA); migrate(db)
+    return db
 
 def today():
     return datetime.now(ZoneInfo("Africa/Kampala")).date().isoformat()
 
 def migrate(db):
     # Additive migration, preserving original posted documents.
-    additions={'documents':{'due_day':"TEXT NOT NULL DEFAULT ''",'original_doc':'INTEGER','reason':"TEXT NOT NULL DEFAULT ''"},
+    additions={'documents':{'due_day':"TEXT NOT NULL DEFAULT ''",'original_doc':'INTEGER','reason':"TEXT NOT NULL DEFAULT ''",'actor_id':'INTEGER','actor_name':"TEXT NOT NULL DEFAULT ''"},
                'lines':{'base_qty':"TEXT NOT NULL DEFAULT '0'",'original_line':'INTEGER','discount':"TEXT NOT NULL DEFAULT '0'"}}
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -160,20 +164,24 @@ def post(db,data):
     if not isinstance(rows,list) or not rows or len(rows)>200: raise ValueError('Provide 1–200 lines')
     db.execute('BEGIN IMMEDIATE')
     try:
-        existing=db.execute('SELECT id FROM documents WHERE request_id=?',(request_id,)).fetchone()
-        if existing: db.commit(); return existing['id']
+        existing=db.execute('SELECT id,kind,actor_id FROM documents WHERE request_id=?',(request_id,)).fetchone()
+        if existing:
+            if existing['kind']!=kind or existing['actor_id']!=data.get('_actor_id'): raise ValueError('Request ID is already in use')
+            db.commit(); return existing['id']
         assert_postable(db,day)
         quote=None
         if data.get('quote_id'):
             quote=db.execute('SELECT * FROM quotes WHERE id=?',(data['quote_id'],)).fetchone()
             if kind!='sale' or not quote or quote['converted'] or quote['valid_until']<day: raise ValueError('Quotation is unavailable or expired')
             rows=json.loads(quote['lines_json']);party=quote['party']
+        if kind=='sale' and data.get('_restrict_pricing') and not quote:
+            validate_list_prices(db,rows)
         role='customer' if kind in ('sale','customer_payment') else 'supplier' if kind in ('purchase','expense','supplier_payment') else None
         if role and party: party=party_name(db,role,party)
         due=str(data.get('due_day') or '')
         if due and (payment!='credit' or date.fromisoformat(due).isoformat()<day): raise ValueError('Due date must be on or after a credit invoice date')
         if payment=='credit' and not due: due=day
-        doc=db.execute('INSERT INTO documents(day,kind,party,payment,reference,fdn,created,request_id,due_day,reason) VALUES(?,?,?,?,?,?,?,?,?,?)',(day,kind,party,payment,str(data.get('reference','')),str(data.get('fdn','')),datetime.now().isoformat(),request_id,due,str(data.get('reason','')))).lastrowid
+        doc=db.execute('INSERT INTO documents(day,kind,party,payment,reference,fdn,created,request_id,due_day,reason,actor_id,actor_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(day,kind,party,payment,str(data.get('reference','')),str(data.get('fdn','')),datetime.now().isoformat(),request_id,due,str(data.get('reason','')),data.get('_actor_id'),str(data.get('_actor_name','')))).lastrowid
         def journal(line,entries):
             if sum(v for _,v in entries)!=0: raise ArithmeticError('Unbalanced journal')
             db.executemany('INSERT INTO journal(doc,line,account,debit,credit) VALUES(?,?,?,?,?)',[(doc,line,a,max(v,0),max(-v,0)) for a,v in entries if v])
@@ -268,12 +276,14 @@ def post_return(db,data):
         raise ValueError('Return requires a reason, valid date, refund account and lines')
     db.execute('BEGIN IMMEDIATE')
     try:
-        existing=db.execute('SELECT id FROM documents WHERE request_id=?',(request_id,)).fetchone()
-        if existing: db.commit();return existing['id']
+        existing=db.execute('SELECT id,kind,actor_id FROM documents WHERE request_id=?',(request_id,)).fetchone()
+        if existing:
+            if existing['kind']!=kind or existing['actor_id']!=data.get('_actor_id'): raise ValueError('Request ID is already in use')
+            db.commit();return existing['id']
         assert_postable(db,day)
         original=db.execute('SELECT * FROM documents WHERE id=? AND kind=?',(data.get('original_doc'),original_kind)).fetchone()
         if not original: raise ValueError('Original invoice not found')
-        doc=db.execute('INSERT INTO documents(day,kind,party,payment,reference,fdn,created,request_id,original_doc,reason) VALUES(?,?,?,?,?,?,?,?,?,?)',(day,kind,original['party'],payment,'TF-'+str(original['id']),str(data.get('fdn','')),datetime.now().isoformat(),request_id,original['id'],reason)).lastrowid
+        doc=db.execute('INSERT INTO documents(day,kind,party,payment,reference,fdn,created,request_id,original_doc,reason,actor_id,actor_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(day,kind,original['party'],payment,'TF-'+str(original['id']),str(data.get('fdn','')),datetime.now().isoformat(),request_id,original['id'],reason,data.get('_actor_id'),str(data.get('_actor_name','')))).lastrowid
         for r in rows:
             old=db.execute('SELECT * FROM lines WHERE id=? AND doc=?',(r.get('original_line'),original['id'])).fetchone()
             if not old: raise ValueError('Original line not found')
@@ -339,6 +349,7 @@ def create_quote(db,data):
     total=0;lines=[]
     with db:
         party=party_name(db,'customer',party)
+        if data.get('_restrict_pricing'): validate_list_prices(db,rows)
         for row in rows:
             item=db.execute('SELECT * FROM items WHERE id=?',(row.get('item'),)).fetchone()
             if not item: raise ValueError('Item not found')
@@ -372,6 +383,7 @@ def shift_action(db,data):
             return db.execute('INSERT INTO shifts(operator,opened,opening,initial_journal) VALUES(?,?,?,?)',(operator,datetime.now().isoformat(),opening,last)).lastrowid
         if action=='close':
             if not active: raise ValueError('No open shift')
+            if data.get('_own_shift_only') and active['operator']!=data.get('operator'): raise ValueError('Only the operator who opened this shift can close it')
             closing=money(data.get('amount',0))
             if closing<0: raise ValueError('Counted cash cannot be negative')
             expected=active['opening']+db.execute("SELECT COALESCE(SUM(debit-credit),0) FROM journal WHERE account='Cash' AND id>?",(active['initial_journal'],)).fetchone()[0]
@@ -393,3 +405,11 @@ def save_reconciliation(db,data):
         db.execute('BEGIN IMMEDIATE')
         book=db.execute('SELECT COALESCE(SUM(j.debit-j.credit),0) FROM journal j JOIN documents d ON d.id=j.doc WHERE j.account=? AND d.day<=?',(account,day)).fetchone()[0]
         return db.execute('INSERT INTO reconciliations(day,account,statement,ledger,notes,created) VALUES(?,?,?,?,?,?)',(day,account,statement,book,notes,datetime.now().isoformat())).lastrowid
+
+def validate_list_prices(db, rows):
+    for row in rows:
+        item=db.execute('SELECT price,factor FROM items WHERE id=?',(row.get('item'),)).fetchone()
+        if not item: raise ValueError('Item not found')
+        expected=decimal(item['price'])*(decimal(item['factor']) if row.get('pack') else 1)
+        if decimal(row.get('price',0))!=expected or decimal(row.get('discount',0))!=0:
+            raise ValueError('Your role may only use catalog prices without discounts')

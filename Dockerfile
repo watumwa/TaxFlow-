@@ -16,4 +16,5 @@ RUN TAXFLOW_DEBUG=1 python manage.py collectstatic --noinput
 RUN adduser --disabled-password --gecos "" taxflow && chown -R taxflow:taxflow /app
 USER taxflow
 EXPOSE 8000
-CMD ["sh","-c","python manage.py migrate --noinput && exec gunicorn taxflow.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 2"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s CMD python -c "import urllib.request,os; urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','8000')+'/health/ready',timeout=4)" || exit 1
+CMD ["sh","-c","python manage.py migrate --noinput && python manage.py init_ledger && exec gunicorn taxflow.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 2"]
