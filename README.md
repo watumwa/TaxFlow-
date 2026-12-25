@@ -2,6 +2,18 @@
 
 Tax-first hardware ERP for stock, POS, VAT, and automatic double-entry financial records.
 
+## Repository overview
+
+| Area | Path |
+| --- | --- |
+| Web interface | [frontend](frontend/) |
+| Django API and settings | [taxflow](taxflow/), [taxflow_core](taxflow_core/) |
+| Accounting ledger and PostgreSQL storage | [ledger.py](ledger.py), [postgres_store.py](postgres_store.py) |
+| Reports and exports | [report_exports.py](report_exports.py) |
+| Verification | [tests](tests/), [GitHub Actions](.github/workflows/test.yml) |
+
+**Quick links:** [Local setup](#local-setup) · [Business workflows](#business-workflows) · [Role permissions](#roles-and-account-administration) · [Production staging](#production-staging-checklist) · [Verification](#verification) · [EFRIS preparation](#efris-preparation)
+
 ## Technology
 
 - Django 5.2 + Django REST Framework; Django session authentication and CSRF protection.
